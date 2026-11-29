@@ -15,6 +15,7 @@ import { registerStorageProxy } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { hasSeoPage, registerSeoRoutes, renderSeoHtml } from "./seo";
 import { UPLOADS_ROOT } from "../storage.js";
 import { backfillEntityTags, ensureEditableCtaColumns } from "../db-cms";
 import { getActiveHomepageAsset } from "../db-media";
@@ -42,6 +43,7 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  registerSeoRoutes(app);
 
   // Serve the CMS-selected site icon from stable URLs that browsers and
   // search engines request before the React application has loaded.
@@ -145,7 +147,7 @@ async function startServer() {
   // Serve pre-generated static pages from static-cache/ with priority over SPA
   // Admin and API routes always bypass this and use dynamic handling
   const staticCacheDir = path.resolve(process.cwd(), "static-cache");
-  app.use((req, res, next) => {
+  app.use(async (req, res, next) => {
     if (req.path.startsWith("/admin") || req.path.startsWith("/api") || req.path.startsWith("/manus-storage") || req.path.startsWith("/uploads")) {
       return next();
     }
@@ -156,7 +158,13 @@ async function startServer() {
     const routePath = req.path === "/" ? "/index.html" : `${req.path.replace(/\/$/, "")}/index.html`;
     const filePath = path.join(staticCacheDir, routePath);
     if (fs.existsSync(filePath)) {
-      return res.sendFile(filePath);
+      if (!hasSeoPage(req.path)) return res.sendFile(filePath);
+      try {
+        const html = await fs.promises.readFile(filePath, "utf8");
+        return res.type("html").send(renderSeoHtml(html, req.path));
+      } catch (error) {
+        return next(error);
+      }
     }
     next();
   });
